@@ -79,6 +79,15 @@ class MyProfileResponse(BaseSchema):
     bio: str | None = None
     city: str = ""
     mode: str = "Online"
+    dob: date | None = None
+    gender: str | None = None
+    target_level: str | None = None
+    school_or_qualification: str | None = None
+    experience_years: int | None = None
+    hourly_fee: int | None = None
+    monthly_fee: int | None = None
+    monthly_budget: str | None = None
+    preferred_timing: str | None = None
 
 
 class MyProfileUpdateRequest(BaseSchema):
@@ -89,3 +98,20 @@ class MyProfileUpdateRequest(BaseSchema):
     bio: str | None = Field(default=None, max_length=2000)
     city: str | None = Field(default=None, max_length=100)
     mode: str | None = Field(default=None, max_length=40)
+    dob: date | None = None
+    gender: str | None = Field(default=None, max_length=20)
+    target_level: str | None = Field(default=None, max_length=120)
+    school_or_qualification: str | None = Field(default=None, max_length=200)
+    experience_years: int | None = Field(default=None, ge=0, le=60)
+    hourly_fee: int | None = Field(default=None, ge=0)
+    monthly_fee: int | None = Field(default=None, ge=0)
+    monthly_budget: str | None = Field(default=None, max_length=80)
+    preferred_timing: str | None = Field(default=None, max_length=100)
+
+
+class VerifyEmailRequest(BaseSchema):
+    token: str = Field(..., min_length=10, max_length=255)
+
+
+class ResendVerificationRequest(BaseSchema):
+    email: EmailStr

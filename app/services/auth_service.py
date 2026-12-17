@@ -8,6 +8,7 @@ from app.core.security import PasswordManager, TokenManager
 from app.models.student_profile import StudentStatus
 from app.models.tutor_profile import VerificationStatus
 from app.models.user import User, UserRole
+from app.repositories.email_verification_repository import EmailVerificationRepository
 from app.repositories.password_reset_repository import PasswordResetRepository
 from app.repositories.student_repository import StudentRepository
 from app.repositories.tutor_repository import TutorRepository
@@ -27,6 +28,7 @@ class AuthService(BaseService[User, UserRepository]):
     def __init__(self, db: Session, media_service: MediaService | None = None) -> None:
         super().__init__(UserRepository(db))
         self.reset_repo = PasswordResetRepository(db)
+        self.verification_repo = EmailVerificationRepository(db)
         self.media_service = media_service or MediaService()
 
     def register_user(self, payload: RegisterRequest) -> User:
@@ -136,6 +138,12 @@ class AuthService(BaseService[User, UserRepository]):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Your account has been deactivated.",
+            )
+
+        if not user.is_verified:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Please verify your email address before logging in.",
             )
 
         if allowed_roles is not None and user.role not in allowed_roles:
@@ -258,6 +266,14 @@ class AuthService(BaseService[User, UserRepository]):
                 bio=profile.bio,
                 city=profile.city,
                 mode=profile.teaching_mode,
+                dob=user.dob,
+                gender=user.gender,
+                target_level=profile.target_level,
+                school_or_qualification=profile.qualification,
+                experience_years=profile.experience_years,
+                hourly_fee=profile.hourly_fee,
+                monthly_fee=profile.monthly_fee,
+                preferred_timing=profile.preferred_timing,
             )
 
         if user.role == UserRole.STUDENT:
@@ -276,6 +292,12 @@ class AuthService(BaseService[User, UserRepository]):
                 bio=profile.bio,
                 city=profile.city,
                 mode=profile.learning_mode,
+                dob=user.dob,
+                gender=user.gender,
+                target_level=profile.target_level,
+                school_or_qualification=profile.school_or_college,
+                monthly_budget=profile.monthly_budget,
+                preferred_timing=profile.preferred_timing,
             )
 
         return MyProfileResponse(
@@ -284,6 +306,8 @@ class AuthService(BaseService[User, UserRepository]):
             mobile=user.mobile,
             role=user.role,
             avatar_url=user.avatar_url,
+            dob=user.dob,
+            gender=user.gender,
         )
 
     def update_my_profile(
@@ -304,6 +328,10 @@ class AuthService(BaseService[User, UserRepository]):
                         detail="An account with this mobile number already exists.",
                     )
             user_updates["mobile"] = clean_mobile
+        if payload.dob is not None:
+            user_updates["dob"] = payload.dob
+        if payload.gender is not None:
+            user_updates["gender"] = payload.gender.strip() or None
 
         if user_updates:
             user = self.repository.update(user, user_updates)
@@ -316,6 +344,20 @@ class AuthService(BaseService[User, UserRepository]):
             updates: dict = {}
             if payload.headline_or_level is not None:
                 updates["headline"] = payload.headline_or_level.strip()
+            if payload.target_level is not None:
+                updates["target_level"] = payload.target_level.strip() or None
+            if payload.school_or_qualification is not None:
+                updates["qualification"] = (
+                    payload.school_or_qualification.strip() or None
+                )
+            if payload.experience_years is not None:
+                updates["experience_years"] = payload.experience_years
+            if payload.hourly_fee is not None:
+                updates["hourly_fee"] = payload.hourly_fee
+            if payload.monthly_fee is not None:
+                updates["monthly_fee"] = payload.monthly_fee
+            if payload.preferred_timing is not None:
+                updates["preferred_timing"] = payload.preferred_timing.strip() or None
             if payload.subjects is not None:
                 updates["subjects"] = payload.subjects
             if payload.bio is not None:
@@ -333,8 +375,18 @@ class AuthService(BaseService[User, UserRepository]):
             if not profile:
                 profile = student_repo.create({"user_id": user.id})
             updates = {}
-            if payload.headline_or_level is not None:
+            if payload.target_level is not None:
+                updates["target_level"] = payload.target_level.strip() or "Class 12"
+            elif payload.headline_or_level is not None:
                 updates["target_level"] = payload.headline_or_level.strip()
+            if payload.school_or_qualification is not None:
+                updates["school_or_college"] = (
+                    payload.school_or_qualification.strip() or None
+                )
+            if payload.monthly_budget is not None:
+                updates["monthly_budget"] = payload.monthly_budget.strip() or None
+            if payload.preferred_timing is not None:
+                updates["preferred_timing"] = payload.preferred_timing.strip() or None
             if payload.subjects is not None:
                 updates["subjects_needed"] = payload.subjects
             if payload.bio is not None:
@@ -347,3 +399,55 @@ class AuthService(BaseService[User, UserRepository]):
                 student_repo.update(profile, updates)
 
         return self.get_my_profile(user)
+
+    def create_verification_token(self, user: User) -> str:
+        """Invalidate prior tokens and issue a fresh email verification token."""
+        self.verification_repo.invalidate_active_tokens(user.id)
+        raw_token, token_hash = TokenManager.generate_reset_token()
+        expires_at = datetime.now(timezone.utc) + timedelta(
+            hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS
+        )
+        self.verification_repo.create(
+            {
+                "user_id": user.id,
+                "token_hash": token_hash,
+                "expires_at": expires_at,
+                "is_used": False,
+            }
+        )
+        return raw_token
+
+    def verify_email(self, token: str) -> User:
+        """Validate an email verification token and mark the user as verified."""
+        token_hash = TokenManager.hash_token(token)
+        token_record = self.verification_repo.get_valid_token(token_hash)
+        if not token_record:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired email verification link.",
+            )
+
+        user = self.repository.get_by_id(token_record.user_id)
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User account not found.",
+            )
+
+        if not user.is_verified:
+            self.repository.update(user, {"is_verified": True})
+        self.verification_repo.mark_used(token_record)
+        return user
+
+    def resend_verification(self, email: str) -> tuple[User, str] | None:
+        """Generate a new verification token if the user exists and is unverified."""
+        user = self.repository.get_by_email(email.strip().lower())
+        if not user or not user.is_active:
+            return None
+        if user.is_verified:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Your email is already verified. Please log in.",
+            )
+        raw_token = self.create_verification_token(user)
+        return user, raw_token

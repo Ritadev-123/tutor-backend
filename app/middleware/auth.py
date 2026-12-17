@@ -23,6 +23,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
         "/api/v1/auth/admin/logout",
         "/api/v1/auth/forgot-password",
         "/api/v1/auth/reset-password",
+        "/api/v1/auth/verify-email",
+        "/api/v1/auth/resend-verification",
+        "/api/v1/public/highlights",
     }
 
     PUBLIC_PREFIXES: tuple[str, ...] = ("/uploads/", "/docs/")

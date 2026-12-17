@@ -21,8 +21,10 @@ from app.schemas.auth import (
     MyProfileResponse,
     MyProfileUpdateRequest,
     RegisterRequest,
+    ResendVerificationRequest,
     ResetPasswordRequest,
     UserResponse,
+    VerifyEmailRequest,
 )
 from app.schemas.base import MessageResponse
 from app.services.auth_service import AuthService
@@ -38,11 +40,21 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 )
 def register(
     payload: RegisterRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> AuthResponse:
-    user = AuthService(db).register_user(payload)
+    service = AuthService(db)
+    user = service.register_user(payload)
+    raw_token = service.create_verification_token(user)
+    verification_link = f"{settings.FRONTEND_URL.rstrip('/')}/verify-email?token={raw_token}"
+    background_tasks.add_task(
+        EmailService().send_verification_email,
+        to_email=user.email,
+        full_name=user.full_name,
+        verification_link=verification_link,
+    )
     return AuthResponse(
-        message="Account registered successfully.",
+        message="Account registered successfully. Please check your email to verify your account.",
         user=UserResponse.model_validate(user),
     )
 
@@ -195,3 +207,35 @@ def admin_check(
     _: User = Depends(RoleChecker([UserRole.ADMIN])),
 ) -> MessageResponse:
     return MessageResponse(message="Admin access verified.")
+
+
+@router.post("/verify-email", response_model=MessageResponse)
+def verify_email(
+    payload: VerifyEmailRequest,
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    AuthService(db).verify_email(payload.token)
+    return MessageResponse(message="Email verified successfully. You can now log in.")
+
+
+@router.post("/resend-verification", response_model=MessageResponse)
+def resend_verification(
+    payload: ResendVerificationRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    result = AuthService(db).resend_verification(payload.email)
+    if result:
+        user, raw_token = result
+        verification_link = (
+            f"{settings.FRONTEND_URL.rstrip('/')}/verify-email?token={raw_token}"
+        )
+        background_tasks.add_task(
+            EmailService().send_verification_email,
+            to_email=user.email,
+            full_name=user.full_name,
+            verification_link=verification_link,
+        )
+    return MessageResponse(
+        message="If your account exists and is unverified, a verification link has been sent to your email."
+    )

@@ -13,6 +13,7 @@ class AdminTutorResponse(BaseSchema):
     name: str
     email: EmailStr
     mobile: str | None = None
+    avatar_url: str | None = None
     headline: str | None = None
     qualification: str | None = None
     experience_years: int = 0
@@ -64,6 +65,7 @@ class AdminStudentResponse(BaseSchema):
     name: str
     email: EmailStr
     mobile: str | None = None
+    avatar_url: str | None = None
     target_level: str
     school_or_college: str | None = None
     subjects_needed: list[str] = Field(default_factory=list)

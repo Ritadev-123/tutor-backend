@@ -92,3 +92,49 @@ class EmailService:
             html_body=html_body,
             text_body=text_body,
         )
+
+    def send_verification_email(
+        self,
+        *,
+        to_email: str,
+        full_name: str,
+        verification_link: str,
+    ) -> bool:
+        """Send an HTML + plain-text email verification email."""
+        expire_hours = settings.VERIFICATION_TOKEN_EXPIRE_HOURS
+        subject = f"Verify your {settings.APP_NAME} email address"
+        text_body = (
+            f"Hi {full_name},\n\n"
+            f"Welcome to {settings.APP_NAME}! Please verify your email address by clicking the link below:\n\n"
+            f"{verification_link}\n\n"
+            f"This link expires in {expire_hours} hours.\n\n"
+            f"If you did not create an account, you can safely ignore this email.\n"
+        )
+        html_body = f"""
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b;">
+            <h2 style="color: #0f172a; margin-bottom: 12px;">Verify Your Email Address</h2>
+            <p style="font-size: 15px; line-height: 1.6;">Hi <strong>{full_name}</strong>,</p>
+            <p style="font-size: 15px; line-height: 1.6;">
+                Welcome to <strong>{settings.APP_NAME}</strong>! Please confirm your email address to activate your account and log in.
+            </p>
+            <p style="margin: 28px 0;">
+                <a href="{verification_link}"
+                   style="background-color: #16a34a; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; display: inline-block;">
+                    Verify Email Address
+                </a>
+            </p>
+            <p style="font-size: 13px; color: #64748b; line-height: 1.5;">
+                Or copy and paste this link into your browser:<br />
+                <a href="{verification_link}" style="color: #2563eb; word-break: break-all;">{verification_link}</a>
+            </p>
+            <p style="font-size: 13px; color: #64748b; margin-top: 24px;">
+                This link will expire in {expire_hours} hours. If you did not create an account, please ignore this email.
+            </p>
+        </div>
+        """
+        return self.send_email(
+            to_email=to_email,
+            subject=subject,
+            html_body=html_body,
+            text_body=text_body,
+        )

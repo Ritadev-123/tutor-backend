@@ -19,16 +19,31 @@ def _register_and_login(
     password: str = "StrongPass1",
     role: str = "student",
 ) -> dict:
-    reg_res = client.post(
-        "/api/v1/auth/register",
-        json={
-            "full_name": full_name,
-            "email": email,
-            "password": password,
-            "role": role,
-        },
-    )
-    assert reg_res.status_code == 201, reg_res.text
+    captured: dict[str, str] = {}
+    original_send = EmailService.send_verification_email
+
+    def fake_send_verification(self, *, to_email: str, full_name: str, verification_link: str) -> bool:
+        captured["link"] = verification_link
+        return True
+
+    EmailService.send_verification_email = fake_send_verification  # type: ignore[assignment]
+    try:
+        reg_res = client.post(
+            "/api/v1/auth/register",
+            json={
+                "full_name": full_name,
+                "email": email,
+                "password": password,
+                "role": role,
+            },
+        )
+        assert reg_res.status_code == 201, reg_res.text
+    finally:
+        EmailService.send_verification_email = original_send  # type: ignore[assignment]
+
+    token = parse_qs(urlparse(captured["link"]).query)["token"][0]
+    verify_res = client.post("/api/v1/auth/verify-email", json={"token": token})
+    assert verify_res.status_code == 200, verify_res.text
 
     login_res = client.post(
         "/api/v1/auth/login",
@@ -313,7 +328,12 @@ def test_user_seeder_is_idempotent(db_session: Session) -> None:
 
     repo = UserRepository(db_session)
     users: list[User] = repo.get_all()
-    assert len(users) == 3
+    expected_total = (
+        len(UserSeeder.ADMIN_USERS)
+        + len(UserSeeder.TUTOR_USERS)
+        + len(UserSeeder.STUDENT_USERS)
+    )
+    assert len(users) == expected_total
     roles = {u.role for u in users}
     assert roles == {UserRole.ADMIN, UserRole.TEACHER, UserRole.STUDENT}
 
@@ -335,6 +355,14 @@ def test_student_and_tutor_can_update_own_profile(client: TestClient) -> None:
         json={
             "full_name": "Prof. Updated",
             "headline_or_level": "IIT Delhi · 8 yrs exp",
+            "target_level": "JEE / NEET Preparation",
+            "school_or_qualification": "M.Sc. Physics, IIT Delhi",
+            "experience_years": 8,
+            "hourly_fee": 1000,
+            "monthly_fee": 6500,
+            "preferred_timing": "Evening (5 PM – 8 PM)",
+            "dob": "1994-05-20",
+            "gender": "Female",
             "subjects": ["Physics", "Calculus"],
             "city": "Pune",
             "mode": "Both",
@@ -347,6 +375,14 @@ def test_student_and_tutor_can_update_own_profile(client: TestClient) -> None:
     assert body["subjects"] == ["Physics", "Calculus"]
     assert body["city"] == "Pune"
     assert body["mode"] == "Both"
+    assert body["dob"] == "1994-05-20"
+    assert body["gender"] == "Female"
+    assert body["target_level"] == "JEE / NEET Preparation"
+    assert body["school_or_qualification"] == "M.Sc. Physics, IIT Delhi"
+    assert body["experience_years"] == 8
+    assert body["hourly_fee"] == 1000
+    assert body["monthly_fee"] == 6500
+    assert body["preferred_timing"] == "Evening (5 PM – 8 PM)"
 
 
 def test_full_4_step_registration_saves_profiles(
@@ -412,3 +448,68 @@ def test_full_4_step_registration_saves_profiles(
     assert s_user.student_profile.city == "Pune"
     assert s_user.student_profile.subjects_needed == ["Physics", "Organic Chemistry"]
     assert s_user.student_profile.monthly_budget == "₹4,000 – ₹6,000 / mo"
+
+
+def test_email_verification_and_resend_flow(client: TestClient, monkeypatch) -> None:
+    sent_links: list[str] = []
+
+    def fake_send_verification(self, *, to_email: str, full_name: str, verification_link: str) -> bool:
+        sent_links.append(verification_link)
+        return True
+
+    monkeypatch.setattr(EmailService, "send_verification_email", fake_send_verification)
+
+    reg_res = client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Verify Student",
+            "email": "verify.me@example.com",
+            "password": "StrongPass1",
+            "role": "student",
+        },
+    )
+    assert reg_res.status_code == 201, reg_res.text
+    assert reg_res.json()["user"]["is_verified"] is False
+    assert len(sent_links) == 1
+
+    # Unverified user cannot log in
+    blocked_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "verify.me@example.com", "password": "StrongPass1"},
+    )
+    assert blocked_login.status_code == 403
+    assert "verify" in blocked_login.json()["detail"].lower()
+    assert settings.COOKIE_NAME not in blocked_login.cookies
+
+    # Resend verification invalidates old token and sends a new one
+    resend_res = client.post(
+        "/api/v1/auth/resend-verification",
+        json={"email": "verify.me@example.com"},
+    )
+    assert resend_res.status_code == 200
+    assert len(sent_links) == 2
+
+    old_token = parse_qs(urlparse(sent_links[0]).query)["token"][0]
+    new_token = parse_qs(urlparse(sent_links[1]).query)["token"][0]
+    assert old_token != new_token
+
+    # Old token should be rejected
+    old_verify = client.post("/api/v1/auth/verify-email", json={"token": old_token})
+    assert old_verify.status_code == 400
+
+    # New token verifies the user
+    ok_verify = client.post("/api/v1/auth/verify-email", json={"token": new_token})
+    assert ok_verify.status_code == 200
+
+    # Token is single-use
+    reused_verify = client.post("/api/v1/auth/verify-email", json={"token": new_token})
+    assert reused_verify.status_code == 400
+
+    # Verified user can now log in
+    ok_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "verify.me@example.com", "password": "StrongPass1"},
+    )
+    assert ok_login.status_code == 200
+    assert settings.COOKIE_NAME in ok_login.cookies
+    assert ok_login.json()["user"]["is_verified"] is True

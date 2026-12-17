@@ -66,6 +66,9 @@ class Settings:
         self.RESET_TOKEN_EXPIRE_MINUTES: int = int(
             os.getenv("RESET_TOKEN_EXPIRE_MINUTES", "15")
         )
+        self.VERIFICATION_TOKEN_EXPIRE_HOURS: int = int(
+            os.getenv("VERIFICATION_TOKEN_EXPIRE_HOURS", "24")
+        )
 
         # Media / Avatar Upload Settings
         self.UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", "uploads"))

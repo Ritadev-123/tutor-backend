@@ -47,6 +47,11 @@ class User(BaseModel):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    verification_tokens = relationship(
+        "EmailVerificationToken",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
     tutor_profile = relationship(
         "TutorProfile",
         back_populates="user",

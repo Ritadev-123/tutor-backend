@@ -38,7 +38,7 @@ def test_admin_tutors_crud(client: TestClient, db_session: Session) -> None:
     # List seeded tutors
     list_res = client.get("/api/v1/admin/tutors")
     assert list_res.status_code == 200
-    assert len(list_res.json()) == 1
+    assert len(list_res.json()) == len(UserSeeder.TUTOR_USERS)
 
     # Create tutor
     create_res = client.post(
@@ -77,7 +77,7 @@ def test_admin_tutors_crud(client: TestClient, db_session: Session) -> None:
     # Delete tutor
     del_res = client.delete(f"/api/v1/admin/tutors/{tutor_id}")
     assert del_res.status_code == 200
-    assert len(client.get("/api/v1/admin/tutors").json()) == 1
+    assert len(client.get("/api/v1/admin/tutors").json()) == len(UserSeeder.TUTOR_USERS)
 
 
 def test_admin_students_crud(client: TestClient, db_session: Session) -> None:
@@ -87,7 +87,7 @@ def test_admin_students_crud(client: TestClient, db_session: Session) -> None:
     # List seeded students
     list_res = client.get("/api/v1/admin/students")
     assert list_res.status_code == 200
-    assert len(list_res.json()) == 1
+    assert len(list_res.json()) == len(UserSeeder.STUDENT_USERS)
 
     # Create student
     create_res = client.post(
@@ -122,4 +122,4 @@ def test_admin_students_crud(client: TestClient, db_session: Session) -> None:
     # Delete student
     del_res = client.delete(f"/api/v1/admin/students/{student_id}")
     assert del_res.status_code == 200
-    assert len(client.get("/api/v1/admin/students").json()) == 1
+    assert len(client.get("/api/v1/admin/students").json()) == len(UserSeeder.STUDENT_USERS)

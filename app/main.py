@@ -5,7 +5,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import admin_management, auth, health
+from app.api.routes import (
+    admin_management,
+    auth,
+    connections,
+    health,
+    public,
+    students,
+    tutors,
+)
 from app.core.config import settings
 from app.core.database import db_manager
 from app.middleware.auth import AuthMiddleware
@@ -54,6 +62,10 @@ def create_app() -> FastAPI:
     application.include_router(health.router)
     application.include_router(auth.router)
     application.include_router(admin_management.router)
+    application.include_router(tutors.router)
+    application.include_router(students.router)
+    application.include_router(connections.router)
+    application.include_router(public.router)
     return application
 
 
